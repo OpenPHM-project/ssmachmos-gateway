@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jukuly/ss_machmos/server/internal/model"
 	"github.com/jukuly/ss_machmos/server/internal/out"
@@ -17,7 +18,28 @@ import (
 
 // connectionsAlive lists every CLI/GUI currently connected.
 // OUT OF DATE: only the old Broadcast below used this; out.Broadcast replaced it.
+// Every connection runs in its own goroutine, so use connectionsMutex when changing it.
 var connectionsAlive []*net.Conn
+var connectionsMutex sync.Mutex
+
+// addConnection puts a new connection in connectionsAlive.
+func addConnection(conn *net.Conn) {
+	connectionsMutex.Lock()
+	defer connectionsMutex.Unlock()
+	connectionsAlive = append(connectionsAlive, conn)
+}
+
+// removeConnection takes a closed connection out of connectionsAlive.
+// It does nothing if the connection is not in the list.
+func removeConnection(conn *net.Conn) {
+	connectionsMutex.Lock()
+	defer connectionsMutex.Unlock()
+	i := slices.Index(connectionsAlive, conn)
+	if i == -1 {
+		return
+	}
+	connectionsAlive = slices.Delete(connectionsAlive, i, i+1)
+}
 
 // shouldExit tells Start to stop accepting connections.
 // OUT OF DATE: STOP exits the program right away, so this is never checked in time.
@@ -71,7 +93,8 @@ func handleCommand(command string, conn *net.Conn) string {
 		return "OK:LIST-PENDING-UPLOADS:" + res
 	case "VIEW":
 		if len(parts) < 2 {
-			return "ERR:VIEW:not enough arguments"
+			// BUG: missing "VIEW:" in the reply, so it doesn't match the usual "ERR:<COMMAND>:" format.
+			return "ERR:not enough arguments"
 		}
 		res, err := view(parts[1])
 		if err != nil {
@@ -155,7 +178,8 @@ func handleCommand(command string, conn *net.Conn) string {
 		return "OK:SET-GATEWAY-ID:"
 	case "SET-GATEWAY-PASSWORD":
 		if len(parts) < 2 {
-			return "ERR:SET-GATEWAY-PASSWORD:not enough arguments"
+			// BUG: missing "SET-GATEWAY-PASSWORD:" in the reply.
+			return "ERR:not enough arguments"
 		}
 		// Rejoin the parts so a password can contain spaces.
 		err := model.SetGatewayPassword(server.Gateway, strings.Join(parts[1:], " "))
@@ -182,7 +206,8 @@ func handleCommand(command string, conn *net.Conn) string {
 		mac, err := model.StringToMac(parts[1])
 		if err != nil {
 			out.Logger.Println("Error:", err)
-			return "ERR:SET-SENSOR-SETTINGS:" + err.Error()
+			// BUG: typo "SET-SENSOR-SETTING" (missing S) in the reply.
+			return "ERR:SET-SENSOR-SETTING:" + err.Error()
 		}
 		// Settings come as pairs after the MAC: "<name> <value> <name> <value> ..."
 		// BUG: if one setting fails, the ones before it are already saved.
@@ -218,14 +243,11 @@ func handleCommand(command string, conn *net.Conn) string {
 
 // handleConnection reads commands from one CLI/GUI connection and writes back each reply.
 // Each command and reply ends with a zero byte (\x00).
-// BUG: the slices.Delete result is thrown away, so closed connections are never removed from connectionsAlive.
 func handleConnection(conn *net.Conn) {
 	defer (*conn).Close()
 
-	connectionsAlive = append(connectionsAlive, conn)
-	defer slices.Delete(connectionsAlive,
-		slices.Index(connectionsAlive, conn),
-		slices.Index(connectionsAlive, conn)+1)
+	addConnection(conn)
+	defer removeConnection(conn)
 
 	reader := bufio.NewReader(*conn)
 	for {
