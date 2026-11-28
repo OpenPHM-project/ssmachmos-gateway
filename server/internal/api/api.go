@@ -71,8 +71,7 @@ func handleCommand(command string, conn *net.Conn) string {
 		return "OK:LIST-PENDING-UPLOADS:" + res
 	case "VIEW":
 		if len(parts) < 2 {
-			// BUG: missing "VIEW:" in the reply, so it doesn't match the usual "ERR:<COMMAND>:" format.
-			return "ERR:not enough arguments"
+			return "ERR:VIEW:not enough arguments"
 		}
 		res, err := view(parts[1])
 		if err != nil {
@@ -156,8 +155,7 @@ func handleCommand(command string, conn *net.Conn) string {
 		return "OK:SET-GATEWAY-ID:"
 	case "SET-GATEWAY-PASSWORD":
 		if len(parts) < 2 {
-			// BUG: missing "SET-GATEWAY-PASSWORD:" in the reply.
-			return "ERR:not enough arguments"
+			return "ERR:SET-GATEWAY-PASSWORD:not enough arguments"
 		}
 		// Rejoin the parts so a password can contain spaces.
 		err := model.SetGatewayPassword(server.Gateway, strings.Join(parts[1:], " "))
@@ -184,8 +182,7 @@ func handleCommand(command string, conn *net.Conn) string {
 		mac, err := model.StringToMac(parts[1])
 		if err != nil {
 			out.Logger.Println("Error:", err)
-			// BUG: typo "SET-SENSOR-SETTING" (missing S) in the reply.
-			return "ERR:SET-SENSOR-SETTING:" + err.Error()
+			return "ERR:SET-SENSOR-SETTINGS:" + err.Error()
 		}
 		// Settings come as pairs after the MAC: "<name> <value> <name> <value> ..."
 		// BUG: if one setting fails, the ones before it are already saved.
