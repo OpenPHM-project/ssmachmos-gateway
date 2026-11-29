@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/binary"
+	"errors"
 	"time"
 
 	"github.com/jukuly/ss_machmos/server/internal/model"
@@ -239,16 +240,17 @@ func pairConfirmation(mac [6]byte) {
 // see protocol.md to understand what is going on here
 // Client requests pairing with this device
 // PAIR-ACCEPT $mac
-func Pair(mac [6]byte) {
+// Returns an error if pairing is off or no sensor with this address is waiting.
+func Pair(mac [6]byte) error {
 	if !state.active {
 		out.PairingLog("PAIRING-DISABLED")
-		return
+		return errors.New("pairing is not enabled")
 	}
 	out.Logger.Println(state.requested)
 	request, ok := state.requested[mac]
 	if !ok {
 		out.PairingLog("REQUEST-NOT-FOUND " + model.MacToString(mac))
-		return
+		return errors.New("no sensor with MAC address " + model.MacToString(mac) + " is waiting to pair")
 	}
 	// TODO start BLE pairing here
 	request.isPaired = true
@@ -257,6 +259,7 @@ func Pair(mac [6]byte) {
 	out.PairingLog("PAIRING-WITH:" + model.MacToString(mac))
 	out.Logger.Println("Confirming pairing with device")
 	pairConfirmation(mac)
+	return nil
 }
 
 // TODO: implement this function to disconnect a device by its MAC address

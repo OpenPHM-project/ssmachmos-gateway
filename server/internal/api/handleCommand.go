@@ -21,14 +21,14 @@ func pairDisable() {
 }
 
 // pairAccept approves the waiting sensor with this address (PAIR-ACCEPT).
-// BUG: always returns nil, so it says OK even if pairing is off or the sensor isn't waiting.
+// It returns an error if the address is invalid, pairing is off, or no sensor
+// with that address is waiting.
 func pairAccept(mac string) error {
 	m, err := model.StringToMac(mac)
 	if err != nil {
-		return err
+		return errors.New("invalid MAC address " + mac)
 	}
-	server.Pair(m)
-	return nil
+	return server.Pair(m)
 }
 
 // pairListPending returns the sensors waiting for approval, as JSON (PAIR-LIST).
@@ -82,17 +82,23 @@ func view(mac string) (string, error) {
 }
 
 // forget removes a sensor from the approved list (FORGET).
-// BUG: says OK even if no sensor has that address.
+// It returns an error if the address is invalid or no sensor has that address.
 func forget(mac string) error {
 	m, err := model.StringToMac(mac)
 	if err != nil {
-		return err
+		return errors.New("invalid MAC address " + mac)
 	}
-	err = model.RemoveSensor(m)
-	if err != nil {
-		return err
+	found := false
+	for _, sensor := range model.Sensors {
+		if sensor.Mac == m {
+			found = true
+			break
+		}
 	}
-	return nil
+	if !found {
+		return errors.New("Sensor with MAC address " + mac + " not found")
+	}
+	return model.RemoveSensor(m)
 }
 
 // getGateway returns the gateway's settings, as JSON (GET-GATEWAY).
