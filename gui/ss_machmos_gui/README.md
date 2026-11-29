@@ -55,4 +55,9 @@ app must run on the same machine as the gateway**.
 
 ## If something looks wrong
 
-- **"No sensors currently paired with the
+- **"No sensors currently paired with the Gateway"**: this is normal on a new
+  setup. Turn on **Discover Sensors** to pair one.
+- **Nothing shows up in the app**: check that the gateway is running on this
+  machine. Use `ssmachmos serve` or the **Start Server** button.
+- **`flutter run` cannot find a Linux device**: run `flutter doctor` and fix
+  anything it reports about Linux desktop support.
