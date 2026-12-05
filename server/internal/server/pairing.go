@@ -10,7 +10,7 @@ import (
 	"github.com/jukuly/ss_machmos/server/internal/out"
 )
 
-// Stores information about one device requesting pairing 
+// Stores information about one device requesting pairing
 type request struct {
 	announcedModel     string // Model reported by the device
 	dataTypes          []string // Measurement types the device supports, e.g. vibration, temperature, audio
@@ -97,20 +97,13 @@ func ConnectedDevices() []SensorStatus {
 // Checks if a device with the given MAC address is already saved in the system
 // If the device is already written down, returns the sensor object, otherwise returns nil
 func sensorExists(MAC [6]byte) *model.Sensor {
-	for _, sens := range model.Sensors {
-		for m := range MAC {
-			if MAC[m] != sens.Mac[m] {
-				// Get next sensor
-				break
-			}
-			// Exact match, early out with true
-			return &sens
+	for i := range model.Sensors {
+		if model.Sensors[i].Mac == MAC {
+			return &model.Sensors[i]
 		}
 	}
-	// No sensors matched, false
 	return nil
 }
-
 
 /* Handles a device connection
 Updates activity and broadcasts a connection event for an existing sensor 
