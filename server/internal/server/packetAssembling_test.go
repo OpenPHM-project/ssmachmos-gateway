@@ -70,6 +70,7 @@ func TestSavePacket_HeaderThenDataPackets(t *testing.T) {
 		t.Errorf("sensorModel = %q, want %q", got.sensorModel, sensorModel)
 	}
 }
+
 func TestSavePacket_PartialUploadReturnsNothing(t *testing.T) {
 	const (
 		samplingFrequency = uint32(1000)
@@ -116,6 +117,7 @@ func TestSavePacket_PartialUploadReturnsNothing(t *testing.T) {
 	transmissionMutex.RLock()
 	pending, exists := transmissions[mac]
 	transmissionMutex.RUnlock()
+
 	if !exists {
 		t.Fatalf("pending transmission was dropped, want it kept for the rest of the data")
 	}

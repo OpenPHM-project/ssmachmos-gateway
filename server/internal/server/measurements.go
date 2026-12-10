@@ -29,7 +29,7 @@ type UnsentDataError struct {
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
 // Tracks unsent upload records in memory for reporting to the client.
-// Records are not removed from this slice after successful retries.
+// Records are cleared once the unsent_data directory is empty.
 var unsentData []UnsentDataError = []UnsentDataError{}
 
 // Only one retry can run at a time, so a file isn't uploaded twice.
@@ -211,7 +211,7 @@ func saveDebugMeasurements(transmission Transmission) error {
 
 // Returns the in-memory records of uploads saved as unsent.
 // These records contain timestamps rather than measurement data and are not
-// removed after successful retries or reconstructed from disk here.
+// reconstructed from disk here. They are cleared once unsent_data is empty.
 func PendingUploads() []UnsentDataError {
 	retryLock.Lock()
 	defer retryLock.Unlock()
@@ -260,6 +260,8 @@ func sendUnsentMeasurements() {
 			continue
 		}
 
+		resp.Body.Close()
+
 		// Upload worked: move the file from unsent_data to sent_data.
 		// (sendMeasurements also saves its own archived copy with a new timestamp.)
 		if resp.StatusCode == http.StatusOK {
@@ -274,16 +276,14 @@ func sendUnsentMeasurements() {
 	}
 
 	remaining, err := os.ReadDir(unsentDataDir())
-
 	if err != nil {
-		out.Logger.Println("Error:", err) // if there is error write it to the log
+		out.Logger.Println("Error:", err)
 		return
 	}
 
 	if len(remaining) == 0 {
 		unsentData = []UnsentDataError{}
 	}
-
 }
 
 // Converts a raw MachMo temperature reading into degrees Celsius.
@@ -328,20 +328,17 @@ func parseTemperatureData(data int16) (float64, error) {
 	}
 }
 
+func parseFluxData(raw int16) float64 {
+	volts := float64(raw) * adcReferenceVolts / (adcGain * adcCountsPerFullScale)
+	millitesla := volts / (fluxAmpsPerMilliTesla * fluxShuntOhms * fluxAmplifierGain)
+	return millitesla
+}
+
 // Every 5 minutes, retry uploading files left in unsent_data.
 func retryUnsentLoop() {
-
 	ticker := time.NewTicker(5 * time.Minute)
 
 	for range ticker.C {
 		sendUnsentMeasurements()
 	}
-
-}
-
-
-func parseFluxData(raw int16) float64 {
-	volts := float64(raw) * adcReferenceVolts / (adcGain * adcCountsPerFullScale)
-	millitesla := volts / (fluxAmpsPerMilliTesla * fluxShuntOhms * fluxAmplifierGain)
-	return millitesla
 }
