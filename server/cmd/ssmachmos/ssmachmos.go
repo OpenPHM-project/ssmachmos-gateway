@@ -60,8 +60,11 @@ func serve() {
 		out.Logger.Println("Error while initializing server. Is bluetooth enabled?")
 		return
 	}
-	// BUG: api.Start's error is ignored, so if the socket can't open, the gateway quits with no message.
-	api.Start()
+	// Start only returns when it fails, for example when the socket can't be opened.
+	err = api.Start()
+	if err != nil {
+		out.Logger.Println("Error: could not start the command socket, so the gateway is quitting. Do you need to run it with sudo?", err)
+	}
 }
 
 // main reads the command typed after "ssmachmos" and runs it.

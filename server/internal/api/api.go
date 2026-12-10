@@ -201,8 +201,11 @@ func handleCommand(command string, conn *net.Conn) string {
 		}
 		return "OK:TEST-GATEWAY"
 	case "RELOAD-SENSOR-SETTINGS":
-		// BUG: LoadSensors' error is ignored, so this replies OK even if loading failed.
-		model.LoadSensors()
+		err := model.LoadSensors()
+		if err != nil {
+			out.Logger.Println("Error:", err)
+			return "ERR:RELOAD-SENSOR-SETTINGS:" + err.Error()
+		}
 		return "OK:RELOAD-SENSOR-SETTINGS:"
 	case "SET-SENSOR-SETTINGS":
 		if len(parts) < 2 {
