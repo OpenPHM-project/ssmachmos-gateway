@@ -8,6 +8,7 @@ import (
 	"github.com/jukuly/ss_machmos/server/internal/out"
 )
 
+// Stores information about one device requesting pairing
 type request struct {
 	announcedModel     string
 	dataTypes          []string
@@ -94,15 +95,12 @@ func sensorExists(MAC [6]byte) *model.Sensor {
 			return &model.Sensors[i]
 		}
 	}
-	// No sensors matched, false
 	return nil
 }
 
-// Called on device connect
-// if device not paired or saved before, starts pair process
-// and saves to internal state. Does not get written to disk until BLE agent completes pairing.
-// If device is new, returns true
-// If device is already paired, returns false
+/* Handles a device connection
+Updates activity and broadcasts a connection event for an existing sensor 
+Returns true if the device is new, or false if already saved */
 func pairDeviceConnected(MAC [6]byte) bool {
 	// Test if MAC address is already stored in settings
 	sensor := sensorExists(MAC)
