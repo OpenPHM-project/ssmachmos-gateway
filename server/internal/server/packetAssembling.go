@@ -115,24 +115,32 @@ func savePacket(data []byte, macAddress [6]byte, dataType string) (t Transmissio
 	if exists == false || transmission.stale == true {
 		out.Logger.Println("COLLECT-START:" + model.MacToString(macAddress))
 
+		if len(data) < 8 {
+			out.Logger.Println("Header too short from", model.MacToString(macAddress), "- got", len(data), "bytes")
+			return Transmission{}, false
+		}
 		// The header contains two little-endian 32-bit unsigned integers:
 		// bytes 0–3: expected measurement byte count
 		// bytes 4–7: sampling frequency
-		// TODO: Verify that data contains at least 8 bytes before slicing it.
 		totalLength := binary.LittleEndian.Uint32(data[0:4])
 		samplingFrequency := binary.LittleEndian.Uint32(data[4:8])
 
+		sensor := sensorExists(macAddress)
+
+		if sensor == nil {
+			out.Logger.Println("Unknown sensor", model.MacToString(macAddress))
+			return Transmission{}, false
+		}
+
 		// Sensor-provided timestamp decoding is currently disabled.
 		//timestamp := int64(binary.LittleEndian.Uint64(data[8:16]))
-
 		transmissionMutex.Lock()
 
 		// Start a fresh transmission with an empty measurement buffer.
 		// The header itself is not appended to packets.
-		// TODO: Check sensorExists(macAddress) for nil before accessing Model.
 		transmissions[macAddress] = Transmission{
 			macAddress:        macAddress,
-			sensorModel:       sensorExists(macAddress).Model,
+			sensorModel:       sensor.Model,
 			timestamp:         time.Now(), // Uses server time rather than a sensor timestamp.
 			dataType:          dataType,
 			samplingFrequency: samplingFrequency,
@@ -143,7 +151,6 @@ func savePacket(data []byte, macAddress [6]byte, dataType string) (t Transmissio
 			stale:             false,
 		}
 		transmissionMutex.Unlock()
-
 		// TODO: Protect these map reads with the transmission mutex.
 		out.Logger.Println("Received collection header")
 		out.Logger.Println("DataType:", transmissions[macAddress].dataType)
@@ -165,7 +172,6 @@ func savePacket(data []byte, macAddress [6]byte, dataType string) (t Transmissio
 
 	// Consider the transmission complete once enough measurement bytes arrive.
 	// Extra bytes are currently accepted and retained.
-	// TODO: Protect this completion check and map deletion with the mutex.
 	if transmissions[macAddress].currentLength >= int(transmissions[macAddress].totalLength) {
 		fullTransmit := transmissions[macAddress]
 		fullTransmit.endTimestamp = time.Now()

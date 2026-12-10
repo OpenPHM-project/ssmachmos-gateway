@@ -143,7 +143,7 @@ func sendMeasurements(jsonData []byte, gateway *model.Gateway) (*http.Response, 
 	}
 
 	// Send the JSON request body to the gateway's configured HTTP endpoint.
-	resp, err := http.Post(gateway.HTTPEndpoint, "application/json", bytes.NewBuffer([]byte(json)))
+	resp, err := httpClient.Post(gateway.HTTPEndpoint, "application/json", bytes.NewBuffer([]byte(json)))
 
 	if err != nil {
 		return nil, err
