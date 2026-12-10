@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jukuly/ss_machmos/server/internal/model"
 	"github.com/jukuly/ss_machmos/server/internal/out"
@@ -17,7 +18,28 @@ import (
 
 // connectionsAlive lists every CLI/GUI currently connected.
 // OUT OF DATE: only the old Broadcast below used this; out.Broadcast replaced it.
+// Every connection runs in its own goroutine, so use connectionsMutex when changing it.
 var connectionsAlive []*net.Conn
+var connectionsMutex sync.Mutex
+
+// addConnection puts a new connection in connectionsAlive.
+func addConnection(conn *net.Conn) {
+	connectionsMutex.Lock()
+	defer connectionsMutex.Unlock()
+	connectionsAlive = append(connectionsAlive, conn)
+}
+
+// removeConnection takes a closed connection out of connectionsAlive.
+// It does nothing if the connection is not in the list.
+func removeConnection(conn *net.Conn) {
+	connectionsMutex.Lock()
+	defer connectionsMutex.Unlock()
+	i := slices.Index(connectionsAlive, conn)
+	if i == -1 {
+		return
+	}
+	connectionsAlive = slices.Delete(connectionsAlive, i, i+1)
+}
 
 // shouldExit tells Start to stop accepting connections.
 // OUT OF DATE: STOP exits the program right away, so this is never checked in time.
@@ -221,14 +243,11 @@ func handleCommand(command string, conn *net.Conn) string {
 
 // handleConnection reads commands from one CLI/GUI connection and writes back each reply.
 // Each command and reply ends with a zero byte (\x00).
-// BUG: the slices.Delete result is thrown away, so closed connections are never removed from connectionsAlive.
 func handleConnection(conn *net.Conn) {
 	defer (*conn).Close()
 
-	connectionsAlive = append(connectionsAlive, conn)
-	defer slices.Delete(connectionsAlive,
-		slices.Index(connectionsAlive, conn),
-		slices.Index(connectionsAlive, conn)+1)
+	addConnection(conn)
+	defer removeConnection(conn)
 
 	reader := bufio.NewReader(*conn)
 	for {
