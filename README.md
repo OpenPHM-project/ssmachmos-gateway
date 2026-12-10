@@ -4,6 +4,68 @@ The Sensor Suite Machine Monitoring System (SSMachMoS) is a system that manages
 MachMoS devices. It consists of a background process that handles device
 authentication and configuration, and a GUI to interface with the process.
 
+# Setup
+
+## What you need
+
+- Linux with a Bluetooth adapter that supports BLE, and the Bluetooth service
+  running (check with `systemctl status bluetooth`)
+- [Go](https://go.dev/dl/) 1.22 or newer, to build the gateway
+- [Flutter](https://docs.flutter.dev/get-started/install) 3.27 or newer with
+  Linux desktop support, to run the app
+
+## Build the gateway
+
+From the root of the repository:
+
+```sh
+cd server
+go build -o ssmachmos ./cmd/ssmachmos/ssmachmos.go
+sudo mv ssmachmos /usr/local/bin/
+```
+
+Moving it to `/usr/local/bin` lets you run it as `ssmachmos` from anywhere.
+Any other folder on your `PATH` works too.
+
+## Start the gateway
+
+```sh
+ssmachmos serve
+```
+
+The gateway keeps running in the background, separate from the app and the
+command line, so closing the app does not stop it. To stop it:
+
+```sh
+ssmachmos stop
+```
+
+You can also start and stop it from the app. To see every command, run
+`ssmachmos help`.
+
+## Run the app
+
+```sh
+cd gui/ss_machmos_gui
+flutter pub get
+flutter run -d linux
+```
+
+The app has four tabs: Sensors, Gateway, Logs and Help.
+
+## Set the gateway ID, password and cloud address
+
+With the gateway running, open the Gateway tab in the app and fill in:
+
+- **Gateway ID** and **Gateway password**: the ones you chose when you created
+  the gateway on [openphm.org](https://openphm.org).
+- **HTTP Endpoint**: where the data is sent. It defaults to the openMachMoS
+  cloud (`https://openphm.org/gateway_data`), and the restore button next to
+  the field puts that default back.
+
+Click **Save**. The gateway then tests the settings and shows a message if they
+are not valid.
+
 # Back-end
 
 The back-end is a Linux process written in Go, and depends on a modified fork of
