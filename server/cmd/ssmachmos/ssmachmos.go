@@ -30,7 +30,6 @@ func serve() {
 
 	var gateway *model.Gateway = &model.Gateway{}
 	err = model.LoadSensors()
-	// BUG: on a fresh install sensors.json doesn't exist yet, so the gateway refuses to start.
 	if err != nil {
 		out.Logger.Println(err.Error())
 		return
