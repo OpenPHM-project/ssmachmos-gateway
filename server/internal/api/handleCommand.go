@@ -102,9 +102,13 @@ func forget(mac string) error {
 }
 
 // getGateway returns the gateway's settings, as JSON (GET-GATEWAY).
-// BUG: this includes the password, so any CLI/GUI user can read it.
 func getGateway() (string, error) {
-	jsonStr, err := json.Marshal(*server.Gateway)
+	gw := *server.Gateway
+
+	// Leave the password out, so the CLI/GUI can't read it.
+	gw.Password = ""
+
+	jsonStr, err := json.Marshal(gw)
 	return string(jsonStr), err
 }
 
