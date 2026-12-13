@@ -209,22 +209,36 @@ func handleCommand(command string, conn *net.Conn) string {
 		if len(parts) < 2 {
 			return "ERR:SET-SENSOR-SETTINGS:not enough arguments"
 		}
+
 		mac, err := model.StringToMac(parts[1])
 		if err != nil {
 			out.Logger.Println("Error:", err)
 			return "ERR:SET-SENSOR-SETTINGS:" + err.Error()
 		}
+
 		// Settings come as pairs after the MAC: "<name> <value> <name> <value> ..."
-		// BUG: if one setting fails, the ones before it are already saved.
+		if (len(parts)-2)%2 != 0 {
+			return "ERR:SET-SENSOR-SETTINGS:incomplete setting pair"
+		}
+
 		nbrOfSettings := (len(parts) - 2) / 2
+		updates := make([]model.SensorSettingUpdate, 0, nbrOfSettings)
+
 		for i := 0; i < nbrOfSettings; i++ {
 			// FIXME: Replace this with JSON instead
-			err = model.UpdateSensorSetting(mac, parts[2+i*2], parts[3+i*2])
-			if err != nil {
-				out.Logger.Println("Error:", err)
-				return "ERR:SET-SENSOR-SETTINGS:" + err.Error()
-			}
+			updates = append(updates, model.SensorSettingUpdate{
+				Name:  parts[2+i*2],
+				Value: parts[3+i*2],
+			})
 		}
+
+		// Apply all settings together or leave the sensor unchanged.
+		err = model.UpdateSensorSettings(mac, updates)
+		if err != nil {
+			out.Logger.Println("Error:", err)
+			return "ERR:SET-SENSOR-SETTINGS:" + err.Error()
+		}
+
 		// Tell connected sensors to fetch their new settings.
 		server.TriggerSettingCollection()
 		return "OK:SET-SENSOR-SETTINGS:"
