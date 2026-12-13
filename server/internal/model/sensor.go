@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jukuly/ss_machmos/server/internal/out"
@@ -26,6 +28,9 @@ const SENSOR_HISTORY_FILE = "sensor_history.json"
 
 // Sensors is the list of all approved sensors and their settings.
 var Sensors []Sensor = []Sensor{}
+
+// Protects modifications to the shared sensor collection.
+var sensorsMutex sync.Mutex
 
 // DATA_SIZE is how many bytes one sample takes for each measurement type.
 // Vibration is 6 bytes because it has 3 axes (x, y, z) of 2 bytes each.
@@ -68,6 +73,12 @@ type settings struct {
 	ClockCorrectionPercent float32 `json:"clock_correction_percent"` // How much the sensor's clock is off, as a percentage of its speed
 }
 
+// SensorSettingUpdate represents a requested change to a sensor setting.
+type SensorSettingUpdate struct {
+	Name  string
+	Value string
+}
+
 // Sensor is everything the gateway remembers about one approved sensor.
 // Mac (the Bluetooth address) is the sensor's unique ID.
 type Sensor struct {
@@ -81,6 +92,16 @@ type Sensor struct {
 	WakeUpIntervalMaxOffset int                 `json:"wake_up_interval_max_offset"`
 	DeviceActive            bool                `json:"device_active"` // false keeps the sensor on standby
 	Settings                map[string]settings `json:"settings"`
+}
+
+// cloneSensor creates an independent copy of a sensor,
+// including its settings map and measurement types slice.
+func cloneSensor(sensor *Sensor) Sensor {
+	clone := *sensor
+	clone.Types = slices.Clone(sensor.Types)
+	clone.Settings = maps.Clone(sensor.Settings)
+
+	return clone
 }
 
 // MacString returns the sensor's Bluetooth address as text.
@@ -199,6 +220,9 @@ func MacToString(mac [6]byte) string {
 // LoadSensors reads sensors.json into Sensors when the gateway starts.
 // If any sensor fails Verify, nothing is loaded.
 func LoadSensors() error {
+	sensorsMutex.Lock()
+	defer sensorsMutex.Unlock()
+
 	// Load sensors from home directory, because access to /var/ by non-root can be tricky
 	configPath, err := os.UserConfigDir()
 	if err != nil {
@@ -243,6 +267,9 @@ func LoadSensors() error {
 
 // RemoveSensor deletes the sensor with this address and saves the file.
 func RemoveSensor(mac [6]byte) error {
+	sensorsMutex.Lock()
+	defer sensorsMutex.Unlock()
+
 	if Sensors == nil {
 		return errors.New("sensors is nil")
 	}
@@ -309,6 +336,9 @@ func getDefaultSensor(mac [6]byte, types []string, collectionCapacity uint32 /*,
 
 // AddSensor adds a newly approved sensor with default settings and saves the file.
 func AddSensor(mac [6]byte, types []string, collectionCapacity uint32) error {
+	sensorsMutex.Lock()
+	defer sensorsMutex.Unlock()
+
 	if Sensors == nil {
 		return errors.New("sensors is nil")
 	}
@@ -367,11 +397,10 @@ func (sensor *Sensor) SettingsBytes() []byte {
 	return response
 }
 
-// UpdateSensorSetting changes one setting on a sensor and saves the file.
-// Settings are named like "name", "auto" (reset to defaults) or "vibration_sampling_frequency".
-func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
+// findSensor returns the sensor with the given MAC address.
+func findSensor(mac [6]byte) (*Sensor, error) {
 	if Sensors == nil {
-		return errors.New("sensors is nil")
+		return nil, errors.New("sensors is nil")
 	}
 
 	var sensor *Sensor
@@ -382,18 +411,76 @@ func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
 		}
 	}
 	if sensor == nil {
-		return errors.New("sensor not found")
+		return nil, errors.New("sensor not found")
 	}
 
+	return sensor, nil
+}
+
+// UpdateSensorSetting changes one setting on a sensor and saves the file.
+// Settings are named like "name", "auto" (reset to defaults) or "vibration_sampling_frequency".
+func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
+	sensorsMutex.Lock()
+	defer sensorsMutex.Unlock()
+
+	sensor, err := findSensor(mac)
+	if err != nil {
+		return err
+	}
+
+	if err := applySensorSetting(sensor, setting, value); err != nil {
+		return err
+	}
+
+	return saveSensors()
+}
+
+// UpdateSensorSettings validates and applies multiple settings together.
+func UpdateSensorSettings(mac [6]byte, updates []SensorSettingUpdate) error {
+	sensorsMutex.Lock()
+	defer sensorsMutex.Unlock()
+
+	sensor, err := findSensor(mac)
+	if err != nil {
+		return err
+	}
+
+	// Create an independent temporary sensor.
+	tempSensor := cloneSensor(sensor)
+
+	// Validate and apply each requested setting to the temporary sensor.
+	for _, update := range updates {
+		err := applySensorSetting(&tempSensor, update.Name, update.Value)
+		if err != nil {
+			return err
+		}
+	}
+
+	// Keep the original state in case saving fails.
+	originalSensor := *sensor
+
+	// Commit the validated changes.
+	*sensor = tempSensor
+
+	if err := saveSensors(); err != nil {
+		*sensor = originalSensor
+		return err
+	}
+
+	return nil
+}
+
+// applySensorSetting validates and applies one setting to the given sensor without saving to disk.
+func applySensorSetting(sensor *Sensor, setting string, value string) error {
 	if setting == "auto" {
 		// OUT OF DATE: the publicKey argument is from the old RSA design.
-		*sensor = getDefaultSensor(mac, sensor.Types, sensor.CollectionCapacity /*, &sensor.PublicKey*/)
-		return saveSensors()
+		*sensor = getDefaultSensor(sensor.Mac, sensor.Types, sensor.CollectionCapacity /*, &sensor.PublicKey*/)
+		return nil
 	}
 
 	if setting == "name" {
 		sensor.Name = value
-		return saveSensors()
+		return nil
 	}
 
 	if setting == "device_active" {
@@ -402,7 +489,7 @@ func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
 			return errors.New("invalid boolean for device_active " + value)
 		}
 		sensor.DeviceActive = deviceActive
-		return saveSensors()
+		return nil
 	}
 
 	if setting == "wake_up_interval" {
@@ -416,7 +503,7 @@ func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
 		// 	return errors.New("invalid value for wake_up_interval setting (must an integer between wake_up_interval_max_offset and 4 294 967)")
 		// }
 		sensor.WakeUpInterval = intValue
-		return saveSensors()
+		return nil
 	}
 	if setting == "wake_up_interval_max_offset" {
 		intValue, err := strconv.Atoi(value)
@@ -428,7 +515,7 @@ func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
 			return errors.New("invalid value for wake_up_interval_max_offset setting (must an integer between 0 and wake_up_interval)")
 		}
 		sensor.WakeUpIntervalMaxOffset = intValue
-		return saveSensors()
+		return nil
 	}
 
 	settingParts := strings.Split(setting, "_")
@@ -496,7 +583,7 @@ func UpdateSensorSetting(mac [6]byte, setting string, value string) error {
 		return errors.New("setting " + setting + " doesn't exist")
 	}
 
-	return saveSensors()
+	return nil
 }
 
 // getCollectionSize returns how many bytes one full recording takes with the current settings
@@ -568,6 +655,7 @@ func GetConfigDir() (string, error) {
 // saveSensors writes the Sensors list to sensors.json.
 // OUT OF DATE: the old comment below says it takes input, but it takes none.
 // Only reason we take as input is because we can't import server ourselves
+// saveSensors writes the Sensors list to sensors.json atomically.
 func saveSensors() error {
 	if Sensors == nil {
 		return errors.New("sensors is nil")
@@ -583,7 +671,32 @@ func saveSensors() error {
 		return err
 	}
 
-	return os.WriteFile(path.Join(confDir, SENSORS_FILE), jsonStr, 0644)
+	// Create a temporary file in the same directory.
+	tempFile, err := os.CreateTemp(confDir, "sensors-*.json")
+	if err != nil {
+		return err
+	}
+
+	// Clean up the temporary file when the function returns.
+	defer os.Remove(tempFile.Name())
+	defer tempFile.Close()
+
+	// Write the new configuration to the temporary file.
+	if _, err := tempFile.Write(jsonStr); err != nil {
+		return err
+	}
+
+	// Flush the written data to disk.
+	if err := tempFile.Sync(); err != nil {
+		return err
+	}
+
+	if err := tempFile.Close(); err != nil {
+		return err
+	}
+
+	// Atomically replace the original configuration file.
+	return os.Rename(tempFile.Name(), path.Join(confDir, SENSORS_FILE))
 }
 
 // LoadSensorHistory reads sensor_history.json into SensorHistory at startup.

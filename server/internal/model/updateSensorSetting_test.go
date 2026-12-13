@@ -141,3 +141,54 @@ func TestUpdateSensorSetting_AcceptsValidValues(t *testing.T) {
 		})
 	}
 }
+
+// A batch containing only valid settings must save every change.
+func TestUpdateSensorSettings_AcceptsValidValues(t *testing.T) {
+	setUpSettingTest(t)
+
+	updates := []SensorSettingUpdate{
+		{Name: "name", Value: "Pump"},
+		{Name: "vibration_sampling_frequency", Value: "4000"},
+	}
+
+	if err := UpdateSensorSettings(settingTestMac, updates); err != nil {
+		t.Fatalf("UpdateSensorSettings: %v", err)
+	}
+
+	// Verify the in-memory configuration.
+	if Sensors[0].Name != "Pump" {
+		t.Error("sensor name was not updated")
+	}
+
+	if Sensors[0].Settings["vibration"].SamplingFrequency != 4000 {
+		t.Error("sampling frequency was not updated")
+	}
+
+	// Verify the saved configuration.
+	dir, err := GetConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := os.ReadFile(path.Join(dir, SENSORS_FILE))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var onDisk []Sensor
+	if err := json.Unmarshal(saved, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(onDisk) != 1 {
+		t.Fatal("expected exactly one saved sensor")
+	}
+
+	if onDisk[0].Name != "Pump" {
+		t.Error("updated name was not saved")
+	}
+
+	if onDisk[0].Settings["vibration"].SamplingFrequency != 4000 {
+		t.Error("updated sampling frequency was not saved")
+	}
+}
