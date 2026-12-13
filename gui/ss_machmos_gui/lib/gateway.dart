@@ -1,6 +1,8 @@
 // Gateway tab: a form to set the gateway ID, password and HTTP endpoint,
 // then save and test them.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ss_machmos_gui/connection.dart';
@@ -38,67 +40,88 @@ class _GatewayViewState extends State<GatewayView> {
   /// Fills the form with the gateway values that are currently saved.
   @override
   void initState() {
+    super.initState();
     // Default values on init state
     // read (not watch) is used because initState runs only once.
     Connection conn = context.read<Connection>();
     _idController = TextEditingController(text: conn.gateway.id);
     _passwordController = TextEditingController(text: conn.gateway.password);
     _httpController = TextEditingController(text: conn.gateway.httpEndpoint);
-    // BUG: super.initState() should be called first, not last.
-    super.initState();
   }
 
-  /// Checks the form, sends each setting to the backend, then tests the gateway.
-  void submitGateway() async {
+  /// Sends one save command and waits for the backend's reply.
+  /// Returns true if it worked. If it failed, shows [failureMessage] (only if the screen is still open).
+  Future<bool> _save(void Function(ConnectionCallback callback) send,
+      String failureMessage) {
+    final reply = Completer<bool>();
+    send((_, err) {
+      // The reply can arrive after the screen is gone, and context can't be used then.
+      if (err != null && mounted) {
+        showMessage(failureMessage, context);
+      }
+      if (!reply.isCompleted) {
+        reply.complete(err == null);
+      }
+      return true;
+    });
+    // Don't wait forever if the backend never answers (for example the connection dropped).
+    return reply.future.timeout(const Duration(seconds: 5), onTimeout: () {
+      if (mounted) {
+        showMessage("$failureMessage: no answer from the gateway", context);
+      }
+      return false;
+    });
+  }
+
+  /// Checks the form, saves each setting, and only then tests the gateway.
+  Future<void> submitGateway() async {
     // validate() runs the validators below and shows their error messages.
-    if (_formKey.currentState!.validate()) {
-      Connection conn = context.read<Connection>();
-      // Form data is valid, send to backend
-      // Each setting is sent as its own request.
-      // The success messages are turned off (see the commented-out code), so only failures are shown.
-      // BUG: a callback may run after this screen is gone, and there is no mounted check before using context.
-      conn.setGatewayID(_idController.text, (_, err) {
-        if (err != null) {
-          showMessage("Failed to save Gateway ID", context);
-        } // else {
-        //   showMessage("Gateway ID saved", context,
-        //       duration: Duration(seconds: 1));
-        // }
-        return true;
-      });
-
-      conn.setGatewayPassword(_passwordController.text,
-          (_, err) {
-        if (err != null) {
-          showMessage("Failed to save Gateway Password", context);
-        } // else {
-        //   showMessage("Gateway Password saved", context,
-        //       duration: Duration(seconds: 1));
-        // }
-        return true;
-      });
-
-      conn.setGatewayHttpEndpoint(_httpController.text,
-          (_, err) {
-        if (err != null) {
-          showMessage("Failed to save Gateway HTTP Endpoint", context);
-        } // else {
-        //   showMessage("Gateway HTTP Endpoint saved", context,
-        //       duration: Duration(seconds: 1));
-        // }
-        return true;
-      });
-
-      // Checks that the login and endpoint work.
-      // BUG: this is sent without waiting for the saves above to finish, so it may test the old values.
-      conn.testGateway((_, err) {
-          if (err != null) {
-            print(err);
-            showMessage("Gateway invalid: $err", context);
-          }
-          return false;
-      });
+    if (!_formKey.currentState!.validate()) {
+      return;
     }
+    Connection conn = context.read<Connection>();
+    // Read the values now, because the user may edit the fields while we wait.
+    final id = _idController.text;
+    final password = _passwordController.text;
+    final endpoint = _httpController.text.trim();
+
+    // Form data is valid, send to backend.
+    // Each setting is sent as its own request, one after the other, and each waits for the reply.
+    // The success messages are turned off (see the commented-out code in the old version), so only failures are shown.
+    var allSaved = true;
+    if (!await _save((callback) => conn.setGatewayID(id, callback),
+        "Failed to save Gateway ID")) {
+      allSaved = false;
+    }
+    // The backend no longer sends the saved password, so the box starts empty.
+    // An empty box means "keep the current password", so it is not sent.
+    if (password.isNotEmpty) {
+      if (!await _save((callback) => conn.setGatewayPassword(password, callback),
+          "Failed to save Gateway Password")) {
+        allSaved = false;
+      }
+    }
+    if (!await _save((callback) => conn.setGatewayHttpEndpoint(endpoint, callback),
+        "Failed to save Gateway HTTP Endpoint")) {
+      allSaved = false;
+    }
+
+    // If a save failed its message is already shown, and testing now would test the old values.
+    // The screen may also have been closed while we waited.
+    if (!allSaved || !mounted) {
+      return;
+    }
+
+    // Checks that the login and endpoint work, now that the new values are saved.
+    conn.testGateway((_, err) {
+      if (err != null) {
+        print(err);
+        if (mounted) {
+          showMessage("Gateway invalid: $err", context);
+        }
+      }
+      return false;
+    });
   }
 
   /// Builds the form with the three fields and the Save button.
@@ -130,18 +153,29 @@ class _GatewayViewState extends State<GatewayView> {
                   // Off so the password is not kept in keyboard suggestions or changed by autocorrect.
                   enableSuggestions: false,
                   autocorrect: false,
-                  decoration:
-                      const InputDecoration(labelText: "Gateway password"),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return "Missing gateway login password";
-                    }
-                    return null;
-                  }),
+                  // The backend doesn't send the saved password, so this starts empty.
+                  // Leaving it empty keeps the current password.
+                  decoration: const InputDecoration(
+                      labelText: "Gateway password",
+                      helperText: "Leave empty to keep the current password")),
               const SizedBox(height: 10),
-              // BUG: this field has no validator, so an empty or invalid endpoint can be saved.
               TextFormField(
                   controller: _httpController,
+                  validator: (value) {
+                    final endpoint = value?.trim() ?? "";
+                    if (endpoint.isEmpty) {
+                      return "Missing HTTP endpoint";
+                    }
+                    // Spaces would split the command sent to the backend.
+                    final uri = Uri.tryParse(endpoint);
+                    if (uri == null ||
+                        endpoint.contains(RegExp(r'\s')) ||
+                        (uri.scheme != "http" && uri.scheme != "https") ||
+                        uri.host.isEmpty) {
+                      return "Enter a full address starting with http:// or https://";
+                    }
+                    return null;
+                  },
                   decoration: InputDecoration(
                       labelText: "HTTP Endpoint",
                       suffixIcon: IconButton(
