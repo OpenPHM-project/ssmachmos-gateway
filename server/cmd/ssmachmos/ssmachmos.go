@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/jukuly/ss_machmos/server/internal/api"
@@ -66,6 +67,11 @@ func serve() {
 	}
 }
 
+// hasNoConsoleOption tells whether "--no-console" is one of the options, in any position.
+func hasNoConsoleOption(options []string) bool {
+	return slices.Contains(options, "--no-console")
+}
+
 // main reads the command typed after "ssmachmos" and runs it.
 // Words starting with "--" are options; the rest are arguments.
 func main() {
@@ -100,8 +106,7 @@ func main() {
 	if as[0] == "serve" {
 		out.InitSyslog()
 		// "--no-console" restarts the program in the background, detached from the terminal.
-		// BUG: only checks the first option, so "--no-console" after another option is ignored.
-		if len(options) > 0 && options[0] == "--no-console" {
+		if hasNoConsoleOption(options) {
 			process, err := os.StartProcess(os.Args[0], []string{os.Args[0], "serve"}, &os.ProcAttr{
 				Files: []*os.File{nil, nil, nil},
 				Env:   os.Environ(),
